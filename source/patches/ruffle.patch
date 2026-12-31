@@ -4040,7 +4040,7 @@ index 644bc3509cb5c1306cf9e19f9ab3ef55f7b44eb3..9b90b9b4183eb7386d57d87ddc5155d5
 +}
 diff --git a/core/src/avm2/hand_drags.rs b/core/src/avm2/hand_drags.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..9323787084264280a2f706e71597ce2bb7dfacee
+index 0000000000000000000000000000000000000000..e65d749901fba46d6839943750f7f793bc477007
 --- /dev/null
 +++ b/core/src/avm2/hand_drags.rs
 @@ -0,0 +1,372 @@
@@ -4067,7 +4067,7 @@ index 0000000000000000000000000000000000000000..9323787084264280a2f706e71597ce2b
 +use crate::context::UpdateContext;
 +use crate::display_object::{DisplayObject, TDisplayObject};
 +use crate::events::MouseButton;
-+use crate::prelude::*;
++use swf::{Point, Twips};
 +use crate::string::AvmString;
 +use gc_arena::{Collect, Mutation};
 +use std::cell::Cell;
@@ -4379,7 +4379,7 @@ index 0000000000000000000000000000000000000000..9323787084264280a2f706e71597ce2b
 +#[cfg(test)]
 +mod tests {
 +    use super::Axis;
-+    use swf::Twips;
++    use swf::{Point, Twips};
 +
 +    #[test]
 +    fn it_goes_where_the_script_would_put_it() {
@@ -5088,10 +5088,10 @@ index 40b6c802f1477416265b6f60b029d356ce55c084..bf9b78464c6b1a22ecc2d4e0ad1f61dc
          Ok(object)
      }
 diff --git a/core/src/avm2/object/script_object.rs b/core/src/avm2/object/script_object.rs
-index 7b5dcc828c805894094604108a8d372b201a714d..d7b19895940ff923c7d795d42ee92ee3b818480b 100644
+index 7b5dcc828c805894094604108a8d372b201a714d..9d8750e8dd2d73bd2b0a2abaa5ee75ef99a85115 100644
 --- a/core/src/avm2/object/script_object.rs
 +++ b/core/src/avm2/object/script_object.rs
-@@ -76,6 +76,76 @@ pub struct ScriptObjectData<'gc> {
+@@ -76,6 +76,66 @@ pub struct ScriptObjectData<'gc> {
      vtable: Lock<VTable<'gc>>,
  }
  
@@ -5107,7 +5107,6 @@ index 7b5dcc828c805894094604108a8d372b201a714d..d7b19895940ff923c7d795d42ee92ee3
 +            }
 +        }
 +        cc.trace(&self.slots);
-+        cc.trace(&self.bound_methods);
 +        cc.trace(&self.proto);
 +        cc.trace(&self.instance_class);
 +        cc.trace(&self.vtable);
@@ -5151,15 +5150,6 @@ index 7b5dcc828c805894094604108a8d372b201a714d..d7b19895940ff923c7d795d42ee92ee3
 +                    .unwrap_or_else(|| format!("slot {slot_id}"));
 +                return format!("{class}.{name}");
 +            }
-+        }
-+        if self
-+            .bound_methods
-+            .borrow()
-+            .iter()
-+            .flatten()
-+            .any(|f| std::ptr::addr_eq(Gc::as_ptr(f.0), child))
-+        {
-+            return format!("{class} (bound method)");
 +        }
 +        format!("{class} (internal field)")
 +    }
@@ -6649,7 +6639,7 @@ index 328d75ec88acde66f368ba8206c630dcb4a849b3..23d45fe23973aa2f2452e80b17482c8d
      BitmapData(BitmapData<'gc>),
      DisplayObject(DisplayObject<'gc>),
 diff --git a/core/src/bitmap/operations.rs b/core/src/bitmap/operations.rs
-index 9c9193581f04ddd8caf5cba54afdb877207c9dcf..9762c25792be62d09cdb6271b1b709843e446935 100644
+index 9c9193581f04ddd8caf5cba54afdb877207c9dcf..2632be5ea7942971ae6c3021c807e32253b46555 100644
 --- a/core/src/bitmap/operations.rs
 +++ b/core/src/bitmap/operations.rs
 @@ -1760,7 +1760,9 @@ pub fn draw<'gc>(
@@ -6688,7 +6678,7 @@ index 9c9193581f04ddd8caf5cba54afdb877207c9dcf..9762c25792be62d09cdb6271b1b70984
          }
      }
  
-@@ -1831,6 +1844,76 @@ pub fn draw<'gc>(
+@@ -1831,6 +1844,77 @@ pub fn draw<'gc>(
          commands
      };
  
@@ -6717,6 +6707,7 @@ index 9c9193581f04ddd8caf5cba54afdb877207c9dcf..9762c25792be62d09cdb6271b1b70984
 +                is_offscreen: true,
 +                use_bitmap_cache: false,
 +                stage: context.stage,
++                player_runtime: context.avm2.player_runtime,
 +            };
 +            // (The clip rectangle is in the bitmap's pixels: larger with the copy.)
 +            let clip_mat = clip_rect.as_ref().map(|clip_rect| Matrix {
@@ -6765,7 +6756,7 @@ index 9c9193581f04ddd8caf5cba54afdb877207c9dcf..9762c25792be62d09cdb6271b1b70984
      let (target, include_dirty_area) = target.overwrite_cpu_pixels_from_gpu(context.gc());
      let mut write = target.borrow_mut(context.gc());
      // If we have another dirty area to preserve, expand this to include it
-@@ -1842,13 +1925,29 @@ pub fn draw<'gc>(
+@@ -1842,13 +1926,29 @@ pub fn draw<'gc>(
          cache_draws.is_empty(),
          "BitmapData.draw() should not use cacheAsBitmap"
      );
@@ -7010,7 +7001,7 @@ index 45afd942527f6c8b43a4fc788020d740c4cd671b..c69efd167b66b55808c07d6f24b63c42
          Character::Bitmap { .. } => "Bitmap",
          Character::Avm1Button(_) => "Avm1Button",
 diff --git a/core/src/display_object.rs b/core/src/display_object.rs
-index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036fd17cbb2e 100644
+index f43a585a4e8d3a649e46ff6a26157283050c7ece..2d2e363b35eb3cd72f15998cec013f35a71afec6 100644
 --- a/core/src/display_object.rs
 +++ b/core/src/display_object.rs
 @@ -22,7 +22,7 @@ use ruffle_render::matrix::Matrix;
@@ -7174,7 +7165,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
      }
  
      /// Explicitly clears the cached value and drops any resources.
-@@ -196,6 +237,552 @@ impl BitmapCache {
+@@ -196,6 +237,553 @@ impl BitmapCache {
      }
  }
  
@@ -7592,6 +7583,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
 +        is_offscreen: true,
 +        use_bitmap_cache: false,
 +        stage: context.stage,
++        player_runtime: context.player_runtime,
 +    };
 +    this.render_self(&mut offscreen_context);
 +    let commands = offscreen_context.commands;
@@ -7727,7 +7719,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
  #[derive(Clone)]
  pub struct RenderOptions {
      /// Whether to skip rendering masks.
-@@ -272,8 +859,10 @@ pub struct DisplayObjectBase<'gc> {
+@@ -272,8 +860,10 @@ pub struct DisplayObjectBase<'gc> {
      // (Split into several fields for easier access)
      matrix: Cell<Matrix>,
      color_transform: Cell<ColorTransform>,
@@ -7740,7 +7732,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
  
      // Cached transform properties `_xscale`, `_yscale`, `_rotation`.
      // These are expensive to calculate, so they will be calculated and cached
-@@ -284,9 +873,6 @@ pub struct DisplayObjectBase<'gc> {
+@@ -284,9 +874,6 @@ pub struct DisplayObjectBase<'gc> {
      scale_y: Cell<Percent>,
      skew: Cell<f64>,
  
@@ -7750,7 +7742,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
      /// The display object that we are being masked by.
      masker: Lock<Option<DisplayObject<'gc>>>,
  
-@@ -310,16 +896,32 @@ pub struct DisplayObjectBase<'gc> {
+@@ -310,16 +897,32 @@ pub struct DisplayObjectBase<'gc> {
      /// Bit flags for various display object properties.
      flags: Cell<DisplayObjectFlags>,
  
@@ -7791,7 +7783,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
      scaling_grid: Cell<Rectangle<Twips>>,
  }
  
-@@ -331,7 +933,9 @@ struct DisplayObjectBaseMut {
+@@ -331,7 +934,9 @@ struct DisplayObjectBaseMut {
  
      /// If this Display Object should cacheAsBitmap - and if so, the cache itself.
      /// None means not cached, Some means cached.
@@ -7802,7 +7794,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
  }
  
  impl Default for DisplayObjectBase<'_> {
-@@ -350,8 +954,7 @@ impl Default for DisplayObjectBase<'_> {
+@@ -350,8 +955,7 @@ impl Default for DisplayObjectBase<'_> {
              clip_depth: Default::default(),
              matrix: Default::default(),
              color_transform: Default::default(),
@@ -7812,7 +7804,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
              rotation: Cell::new(Degrees::from_radians(0.0)),
              scale_x: Cell::new(Percent::from_unit(1.0)),
              scale_y: Cell::new(Percent::from_unit(1.0)),
-@@ -359,23 +962,27 @@ impl Default for DisplayObjectBase<'_> {
+@@ -359,23 +963,27 @@ impl Default for DisplayObjectBase<'_> {
              masker: Lock::new(None),
              maskee: Lock::new(None),
              meta_data: Lock::new(None),
@@ -7844,7 +7836,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
          let mut flags = self.flags.get();
          flags.set(flag, value);
          self.flags.set(flags);
-@@ -392,6 +999,8 @@ impl<'gc> DisplayObjectBase<'gc> {
+@@ -392,6 +1000,8 @@ impl<'gc> DisplayObjectBase<'gc> {
      }
  
      fn set_depth(&self, depth: Depth) {
@@ -7853,7 +7845,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
          self.depth.set(depth);
      }
  
-@@ -411,8 +1020,8 @@ impl<'gc> DisplayObjectBase<'gc> {
+@@ -411,8 +1021,8 @@ impl<'gc> DisplayObjectBase<'gc> {
                  Matrix::IDENTITY
              },
              color_transform: self.color_transform.get(),
@@ -7864,7 +7856,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
          }
      }
  
-@@ -420,9 +1029,24 @@ impl<'gc> DisplayObjectBase<'gc> {
+@@ -420,9 +1030,24 @@ impl<'gc> DisplayObjectBase<'gc> {
          self.matrix.get()
      }
  
@@ -7889,7 +7881,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
      }
  
      pub fn color_transform(&self) -> ColorTransform {
-@@ -430,56 +1054,79 @@ impl<'gc> DisplayObjectBase<'gc> {
+@@ -430,56 +1055,79 @@ impl<'gc> DisplayObjectBase<'gc> {
      }
  
      pub fn set_color_transform(&self, color_transform: ColorTransform) {
@@ -7982,7 +7974,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
      }
  
      /// Caches the scale and rotation factors for this display object, if necessary.
-@@ -531,6 +1178,8 @@ impl<'gc> DisplayObjectBase<'gc> {
+@@ -531,6 +1179,8 @@ impl<'gc> DisplayObjectBase<'gc> {
      }
  
      fn set_rotation(&self, degrees: Degrees) -> bool {
@@ -7991,7 +7983,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
          self.set_transformed_by_script(true);
          self.cache_scale_rotation();
          // Compared unnormalized, so 360 after 0 rebuilds; NaN always does.
-@@ -538,6 +1187,7 @@ impl<'gc> DisplayObjectBase<'gc> {
+@@ -538,6 +1188,7 @@ impl<'gc> DisplayObjectBase<'gc> {
          if changed {
              self.rotation.set(degrees);
              self.update_matrix_from_scale_rotation();
@@ -7999,7 +7991,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
          }
          changed
      }
-@@ -548,12 +1198,15 @@ impl<'gc> DisplayObjectBase<'gc> {
+@@ -548,12 +1199,15 @@ impl<'gc> DisplayObjectBase<'gc> {
      }
  
      fn set_scale_x(&self, value: Percent) -> bool {
@@ -8015,7 +8007,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
          }
          changed
      }
-@@ -564,12 +1217,15 @@ impl<'gc> DisplayObjectBase<'gc> {
+@@ -564,12 +1218,15 @@ impl<'gc> DisplayObjectBase<'gc> {
      }
  
      fn set_scale_y(&self, value: Percent) -> bool {
@@ -8031,7 +8023,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
          }
          changed
      }
-@@ -617,8 +1273,17 @@ impl<'gc> DisplayObjectBase<'gc> {
+@@ -617,8 +1274,17 @@ impl<'gc> DisplayObjectBase<'gc> {
  
          let mut write = self.cell.borrow_mut();
          let changed = has_map_bitmap || filters != write.filters;
@@ -8049,7 +8041,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
          if changed {
              self.recheck_cache_as_bitmap();
          }
-@@ -629,14 +1294,19 @@ impl<'gc> DisplayObjectBase<'gc> {
+@@ -629,14 +1295,19 @@ impl<'gc> DisplayObjectBase<'gc> {
          f64::from(self.color_transform().a_multiply)
      }
  
@@ -8071,7 +8063,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
      }
  
      fn clip_depth(&self) -> Depth {
-@@ -644,6 +1314,8 @@ impl<'gc> DisplayObjectBase<'gc> {
+@@ -644,6 +1315,8 @@ impl<'gc> DisplayObjectBase<'gc> {
      }
  
      fn set_clip_depth(&self, depth: Depth) {
@@ -8080,7 +8072,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
          self.clip_depth.set(depth);
      }
  
-@@ -654,6 +1326,16 @@ impl<'gc> DisplayObjectBase<'gc> {
+@@ -654,6 +1327,16 @@ impl<'gc> DisplayObjectBase<'gc> {
      /// You should almost always use `DisplayObject.set_parent` instead, which
      /// properly handles 'orphan' movie clips
      fn set_parent_ignoring_orphan_list(this: &Write<Self>, parent: Option<DisplayObject<'gc>>) {
@@ -8097,7 +8089,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
          unlock!(this, Self, parent).set(parent)
      }
  
-@@ -678,6 +1360,10 @@ impl<'gc> DisplayObjectBase<'gc> {
+@@ -678,6 +1361,10 @@ impl<'gc> DisplayObjectBase<'gc> {
      }
  
      fn set_avm1_pending_removal(&self, value: bool) {
@@ -8108,7 +8100,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
          self.set_flag(DisplayObjectFlags::AVM1_PENDING_REMOVAL, value);
      }
  
-@@ -695,21 +1381,31 @@ impl<'gc> DisplayObjectBase<'gc> {
+@@ -695,21 +1382,31 @@ impl<'gc> DisplayObjectBase<'gc> {
      }
  
      pub fn sound_transform(&self) -> SoundTransform {
@@ -8144,7 +8136,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
      }
  
      fn blend_mode(&self) -> ExtendedBlendMode {
-@@ -717,7 +1413,12 @@ impl<'gc> DisplayObjectBase<'gc> {
+@@ -717,7 +1414,12 @@ impl<'gc> DisplayObjectBase<'gc> {
      }
  
      fn set_blend_mode(&self, value: ExtendedBlendMode) -> bool {
@@ -8158,7 +8150,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
      }
  
      fn blend_shader(&self) -> Option<PixelBenderShaderHandle> {
-@@ -725,6 +1426,8 @@ impl<'gc> DisplayObjectBase<'gc> {
+@@ -725,6 +1427,8 @@ impl<'gc> DisplayObjectBase<'gc> {
      }
  
      fn set_blend_shader(&self, value: Option<PixelBenderShaderHandle>) {
@@ -8167,7 +8159,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
          self.cell.borrow_mut().blend_shader = value;
      }
  
-@@ -743,9 +1446,12 @@ impl<'gc> DisplayObjectBase<'gc> {
+@@ -743,9 +1447,12 @@ impl<'gc> DisplayObjectBase<'gc> {
              color.a = 255;
              color
          });
@@ -8183,7 +8175,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
      }
  
      fn is_root(&self) -> bool {
-@@ -769,7 +1475,11 @@ impl<'gc> DisplayObjectBase<'gc> {
+@@ -769,7 +1476,11 @@ impl<'gc> DisplayObjectBase<'gc> {
      }
  
      fn set_transformed_by_script(&self, value: bool) {
@@ -8196,7 +8188,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
      }
  
      fn placed_by_avm1_script(&self) -> bool {
-@@ -809,11 +1519,13 @@ impl<'gc> DisplayObjectBase<'gc> {
+@@ -809,11 +1520,13 @@ impl<'gc> DisplayObjectBase<'gc> {
      }
  
      fn set_bitmap_cached_preference(&self, value: bool) {
@@ -8211,7 +8203,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
          RefMut::map(self.cell.borrow_mut(), |c| &mut c.cache)
      }
  
-@@ -823,6 +1535,8 @@ impl<'gc> DisplayObjectBase<'gc> {
+@@ -823,6 +1536,8 @@ impl<'gc> DisplayObjectBase<'gc> {
      /// Any subsequent calls will return false, indicating that you do not need to invalidate the ancestors.
      /// This is reset during rendering.
      fn invalidate_cached_bitmap(&self) -> bool {
@@ -8220,7 +8212,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
          if self.contains_flag(DisplayObjectFlags::CACHE_INVALIDATED) {
              return false;
          }
-@@ -860,6 +1574,12 @@ impl<'gc> DisplayObjectBase<'gc> {
+@@ -860,6 +1575,12 @@ impl<'gc> DisplayObjectBase<'gc> {
      }
  
      fn set_has_scroll_rect(&self, value: bool) {
@@ -8233,7 +8225,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
          self.set_flag(DisplayObjectFlags::HAS_SCROLL_RECT, value);
      }
  
-@@ -876,6 +1596,8 @@ impl<'gc> DisplayObjectBase<'gc> {
+@@ -876,6 +1597,8 @@ impl<'gc> DisplayObjectBase<'gc> {
      }
  
      fn set_masker(this: &Write<Self>, node: Option<DisplayObject<'gc>>) {
@@ -8242,7 +8234,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
          unlock!(this, Self, masker).set(node);
      }
  
-@@ -884,6 +1606,8 @@ impl<'gc> DisplayObjectBase<'gc> {
+@@ -884,6 +1607,8 @@ impl<'gc> DisplayObjectBase<'gc> {
      }
  
      fn set_maskee(this: &Write<Self>, node: Option<DisplayObject<'gc>>) {
@@ -8251,7 +8243,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
          unlock!(this, Self, maskee).set(node);
      }
  
-@@ -934,10 +1658,20 @@ impl BoundsMode {
+@@ -934,10 +1659,20 @@ impl BoundsMode {
  struct DrawCacheInfo {
      bitmap: BitmapInfo,
      dirty: bool,
@@ -8272,7 +8264,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
  }
  
  pub fn render_base<'gc>(
-@@ -945,13 +1679,87 @@ pub fn render_base<'gc>(
+@@ -945,13 +1680,87 @@ pub fn render_base<'gc>(
      context: &mut RenderContext<'_, 'gc>,
      options: RenderOptions,
  ) {
@@ -8361,7 +8353,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
          context.transform_stack.push(&transform);
      }
  
-@@ -965,21 +1773,48 @@ pub fn render_base<'gc>(
+@@ -965,21 +1774,48 @@ pub fn render_base<'gc>(
      } else {
          None
      };
@@ -8416,7 +8408,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
              let width = bounds.width().to_pixels().ceil().max(0.0);
              let height = bounds.height().to_pixels().ceil().max(0.0);
              if width <= u16::MAX as f64 && height <= u16::MAX as f64 {
-@@ -991,7 +1826,7 @@ pub fn render_base<'gc>(
+@@ -991,7 +1827,7 @@ pub fn render_base<'gc>(
                      y_min: Twips::ZERO,
                      y_max: Twips::from_pixels_i32(height as i32),
                  };
@@ -8425,7 +8417,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
                  for filter in &mut filters {
                      // Scaling is done by *stage view matrix* only, nothing in-between
                      filter.scale(stage_matrix.a, stage_matrix.d);
-@@ -1004,35 +1839,158 @@ pub fn render_base<'gc>(
+@@ -1004,35 +1840,158 @@ pub fn render_base<'gc>(
                      y_max: filter_rect.y_max.to_pixels().ceil() as i32,
                  };
                  let draw_offset = Point::new(filter_rect.x_min, filter_rect.y_min);
@@ -8589,7 +8581,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
              } else {
                  if !cache.warned_for_oversize {
                      tracing::warn!(
-@@ -1040,12 +1998,20 @@ pub fn render_base<'gc>(
+@@ -1040,12 +1999,20 @@ pub fn render_base<'gc>(
                          name
                      );
                      cache.warned_for_oversize = true;
@@ -8610,7 +8602,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
      } else {
          None
      };
-@@ -1059,10 +2025,18 @@ pub fn render_base<'gc>(
+@@ -1059,10 +2026,18 @@ pub fn render_base<'gc>(
              + Twips::from_pixels_i32(cache_info.draw_offset.x);
          let offset_y = cache_info.bounds.y_min - cache_info.base_transform.matrix.ty
              + Twips::from_pixels_i32(cache_info.draw_offset.y);
@@ -8631,7 +8623,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
                  color_transform: Default::default(),
                  matrix: Matrix {
                      tx: -offset_x,
-@@ -1073,25 +2047,66 @@ pub fn render_base<'gc>(
+@@ -1073,25 +2048,66 @@ pub fn render_base<'gc>(
                  tz: Default::default(),
              });
              let mut offscreen_context = RenderContext {
@@ -8700,7 +8692,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
          }
  
          // When rendering it back, ensure we're only keeping the translation - scale/rotation is within the image already
-@@ -1100,14 +2115,33 @@ pub fn render_base<'gc>(
+@@ -1100,14 +2116,33 @@ pub fn render_base<'gc>(
              context,
              |context| {
                  let region = cache_info.bitmap.full_region();
@@ -8739,7 +8731,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
                          color_transform: cache_info.base_transform.color_transform,
                          perspective_projection: cache_info.base_transform.perspective_projection,
                          tz: cache_info.base_transform.tz,
-@@ -1126,7 +2160,7 @@ pub fn render_base<'gc>(
+@@ -1126,7 +2161,7 @@ pub fn render_base<'gc>(
              let bounds: Rectangle<Twips> = this.render_bounds_with_transform(
                  &context.transform_stack.transform().matrix,
                  true,
@@ -8748,7 +8740,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
              );
              context
                  .commands
-@@ -1141,28 +2175,199 @@ pub fn render_base<'gc>(
+@@ -1141,28 +2176,200 @@ pub fn render_base<'gc>(
      }
  
      if let Some(original_commands) = original_commands {
@@ -8848,6 +8840,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
 +        is_offscreen: true,
 +        use_bitmap_cache: true,
 +        stage: context.stage,
++        player_runtime: context.player_runtime,
 +    };
 +    interp::dry_begin();
 +    self_check::dry_scope();
@@ -8961,7 +8954,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
  }
  
  /// This applies the **standard** method of `mask` and `scrollRect`.
-@@ -1192,10 +2397,37 @@ pub fn apply_standard_mask_and_scroll<'gc, F>(
+@@ -1192,10 +2399,37 @@ pub fn apply_standard_mask_and_scroll<'gc, F>(
          None
      };
  
@@ -9000,7 +8993,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
              color_transform: Default::default(),
              perspective_projection: None,
              tz: 0.0,
-@@ -1205,10 +2437,18 @@ pub fn apply_standard_mask_and_scroll<'gc, F>(
+@@ -1205,10 +2439,18 @@ pub fn apply_standard_mask_and_scroll<'gc, F>(
      let mask = this.get_render_mask();
      let mut mask_transform = ruffle_render::transform::Transform::default();
      if let RenderMask::Stencil(m) | RenderMask::Alpha(m) = mask {
@@ -9022,7 +9015,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
      }
      if let RenderMask::Stencil(m) = mask {
          context.commands.push_mask();
-@@ -1229,12 +2469,25 @@ pub fn apply_standard_mask_and_scroll<'gc, F>(
+@@ -1229,12 +2471,25 @@ pub fn apply_standard_mask_and_scroll<'gc, F>(
      // with 'DisplayObject.mask'. We will end up rendering content that
      // lies in the intersection of the scroll rect and DisplayObject.mask,
      // which is exactly the behavior that we want.
@@ -9048,7 +9041,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
  
      if let RenderMask::Alpha(m) = mask {
          let original_commands = std::mem::take(&mut context.commands);
-@@ -1261,6 +2514,19 @@ pub fn apply_standard_mask_and_scroll<'gc, F>(
+@@ -1261,6 +2516,19 @@ pub fn apply_standard_mask_and_scroll<'gc, F>(
          draw(context);
      }
  
@@ -9068,7 +9061,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
      if let Some(rect_mat) = scroll_rect_matrix {
          // Draw the rectangle again after deactivating the mask,
          // to reset the stencil buffer.
-@@ -1268,6 +2534,9 @@ pub fn apply_standard_mask_and_scroll<'gc, F>(
+@@ -1268,6 +2536,9 @@ pub fn apply_standard_mask_and_scroll<'gc, F>(
          context.commands.draw_rect(Color::WHITE, rect_mat);
          context.commands.pop_mask();
      }
@@ -9078,7 +9071,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
  
      if let RenderMask::Stencil(m) = mask {
          context.commands.deactivate_mask();
-@@ -1497,7 +2766,68 @@ pub trait TDisplayObject<'gc>:
+@@ -1497,7 +2768,68 @@ pub trait TDisplayObject<'gc>:
      /// Returns the matrix for transforming from this object's local space to global stage space,
      /// without applying the translation of this object's own scroll rect.
      #[no_dynamic]
@@ -9147,7 +9140,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
          let mut node = self.parent();
          let mut matrix = self.base().matrix();
          while let Some(display_object) = node {
-@@ -1933,7 +3263,16 @@ pub trait TDisplayObject<'gc>:
+@@ -1933,7 +3265,16 @@ pub trait TDisplayObject<'gc>:
      /// Set the parent of this display object.
      #[no_dynamic]
      fn set_parent(self, context: &mut UpdateContext<'gc>, parent: Option<DisplayObject<'gc>>) {
@@ -9164,7 +9157,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
          let write = Gc::write(context.gc(), self.base());
          DisplayObjectBase::set_parent_ignoring_orphan_list(write, parent);
          let parent_removed = had_parent && parent.is_none();
-@@ -2046,17 +3385,17 @@ pub trait TDisplayObject<'gc>:
+@@ -2046,17 +3387,17 @@ pub trait TDisplayObject<'gc>:
  
      #[no_dynamic]
      fn scroll_rect(self) -> Option<Rectangle<Twips>> {
@@ -9185,7 +9178,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
  
          // Scroll rect is natively handled by cacheAsBitmap - don't invalidate self, only parents
          if let Some(parent) = self.parent() {
-@@ -2066,12 +3405,14 @@ pub trait TDisplayObject<'gc>:
+@@ -2066,12 +3407,14 @@ pub trait TDisplayObject<'gc>:
  
      #[no_dynamic]
      fn scaling_grid(self) -> Rectangle<Twips> {
@@ -9202,7 +9195,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
      }
  
      /// The bounds a scaling grid has to lie inside: the object's own and its direct children's,
-@@ -2343,7 +3684,9 @@ pub trait TDisplayObject<'gc>:
+@@ -2343,7 +3686,9 @@ pub trait TDisplayObject<'gc>:
      /// Sets whether this display object has a scroll rectangle applied.
      #[no_dynamic]
      fn set_has_scroll_rect(self, value: bool) {
@@ -9213,7 +9206,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
      }
  
      /// Whether this display object has been created by ActionScript 1/2.
-@@ -2560,10 +3903,20 @@ pub trait TDisplayObject<'gc>:
+@@ -2560,10 +3905,20 @@ pub trait TDisplayObject<'gc>:
      /// (as long as the child is still on a render list)
      #[no_dynamic]
      fn pre_render(self, _context: &mut RenderContext<'_, 'gc>) {
@@ -9236,7 +9229,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
      }
  
      fn render_self(self, _context: &mut RenderContext<'_, 'gc>) {}
-@@ -2900,6 +4253,9 @@ pub trait TDisplayObject<'gc>:
+@@ -2900,6 +4255,9 @@ pub trait TDisplayObject<'gc>:
      /// If this object or any ancestor is marked as cacheAsBitmap, it will invalidate that cache.
      #[no_dynamic]
      fn invalidate_cached_bitmap(self) {
@@ -9246,7 +9239,7 @@ index f43a585a4e8d3a649e46ff6a26157283050c7ece..ea9d6996a56d091de19a0a732c6c036f
          if self.base().invalidate_cached_bitmap() {
              // Don't inform ancestors if we've already done so this frame
              if let Some(parent) = self.parent() {
-@@ -3361,3 +4717,1199 @@ impl<'gc> DisplayObjectWeak<'gc> {
+@@ -3361,3 +4719,1199 @@ impl<'gc> DisplayObjectWeak<'gc> {
          }
      }
  }
@@ -14355,10 +14348,10 @@ index edd918d609901113e4af83bb2424d818fbd7b935..77a878e356f3aa2c1a66e4508ea02dd1
              ClipEvent::RollOver { from } | ClipEvent::DragOver { from } => {
 diff --git a/core/src/display_object/interp.rs b/core/src/display_object/interp.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..3d042977291f154ecdab74e7806f0258b8385b16
+index 0000000000000000000000000000000000000000..2c10673dc248a72b060c5543b3d08869568c4ead
 --- /dev/null
 +++ b/core/src/display_object/interp.rs
-@@ -0,0 +1,1900 @@
+@@ -0,0 +1,1903 @@
 +//! AQW build (Mugetsu): frame interpolation, an option that is off by default.
 +//!
 +//! AQW runs its scripts and timelines at 24-30 frames a second. With interpolation on, the
@@ -14375,7 +14368,8 @@ index 0000000000000000000000000000000000000000..3d042977291f154ecdab74e7806f0258
 +//! at the mouse (see `Follow`).
 +
 +use super::scroll_window;
-+use crate::prelude::*;
++use ruffle_render::matrix::Matrix;
++use swf::{Color, Rectangle, Twips};
 +use ruffle_render::filters::Filter;
 +use ruffle_render::transform::Transform;
 +use std::cell::Cell;
@@ -15611,7 +15605,8 @@ index 0000000000000000000000000000000000000000..3d042977291f154ecdab74e7806f0258
 +    #[test]
 +    fn what_is_dragged_is_drawn_at_the_mouse() {
 +        use super::{BLEND, FRAME, Tracker, follow};
-+        use crate::prelude::*;
++        use ruffle_render::matrix::Matrix;
++use swf::{Color, Rectangle, Twips};
 +        use ruffle_render::transform::Transform;
 +        let (dragged, other) = (Tracker::default(), Tracker::default());
 +        let px = Twips::from_pixels;
@@ -15677,7 +15672,8 @@ index 0000000000000000000000000000000000000000..3d042977291f154ecdab74e7806f0258
 +    /// been called in every one of those walks.
 +    #[test]
 +    fn catching_up_is_blending_in_every_walk() {
-+        use crate::prelude::*;
++        use ruffle_render::matrix::Matrix;
++use swf::{Color, Rectangle, Twips};
 +        use ruffle_render::transform::Transform;
 +        let at = |x: f64| Transform {
 +            matrix: Matrix::translate(Twips::from_pixels(x), Twips::ZERO),
@@ -18655,7 +18651,7 @@ index 0000000000000000000000000000000000000000..9d5e9dbc4af358495987c067f84e3ce7
 +}
 diff --git a/core/src/display_object/replay.rs b/core/src/display_object/replay.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..c2e56b5a9b0f70d54e36bbe0470f790d4c392bc0
+index 0000000000000000000000000000000000000000..69f736584fc194d12b7c2f4a97f2fe68d79bad4c
 --- /dev/null
 +++ b/core/src/display_object/replay.rs
 @@ -0,0 +1,2951 @@
@@ -18677,7 +18673,7 @@ index 0000000000000000000000000000000000000000..c2e56b5a9b0f70d54e36bbe0470f790d
 +use crate::display_object::{
 +    DisplayObject, DisplayObjectBase, RenderOptions, TDisplayObject, interp, render_base,
 +};
-+use ruffle_render::blend::ExtendedBlendMode;
++use crate::display_object::ExtendedBlendMode;
 +use crate::tessellation_cache::{Measure, TessellationCache};
 +use gc_arena::Collect;
 +use ruffle_render::commands::{Command, CommandHandler, CommandList, RenderBlendMode};
@@ -21612,10 +21608,10 @@ index 0000000000000000000000000000000000000000..c2e56b5a9b0f70d54e36bbe0470f790d
 +}
 diff --git a/core/src/display_object/replay/layers.rs b/core/src/display_object/replay/layers.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..916191fe44bcbd682f3e28c421d62707d71a1e17
+index 0000000000000000000000000000000000000000..fafb32529f669ad6b817e9a6d624b907895c13d0
 --- /dev/null
 +++ b/core/src/display_object/replay/layers.rs
-@@ -0,0 +1,743 @@
+@@ -0,0 +1,744 @@
 +//! AQW build (Mugetsu): what is inside cached pictures (objects with filters, `cacheAsBitmap`),
 +//! drawn from a recording of it.
 +//!
@@ -21881,6 +21877,7 @@ index 0000000000000000000000000000000000000000..916191fe44bcbd682f3e28c421d62707
 +        is_offscreen: context.is_offscreen,
 +        use_bitmap_cache: context.use_bitmap_cache,
 +        stage: context.stage,
++        player_runtime: context.player_runtime,
 +    };
 +    object.render_self(&mut recording);
 +    let layers = recording.layers.take();
@@ -42838,7 +42835,7 @@ index 2e12258b9cd73b1de85d053ee64b98a5b24d2a1f..363d954ad9dcd284e74f6e4a859c864d
      #[test]
      fn flipped_edges() {
 diff --git a/render/src/tessellator.rs b/render/src/tessellator.rs
-index ce605e642fcdc47173e3e2a94e8981057d9604e8..da3c2e9830c93cb520b5a5207df30bf7dad78e9a 100644
+index ce605e642fcdc47173e3e2a94e8981057d9604e8..056bbf805b65b4474da31557d8f794bb03c6f360 100644
 --- a/render/src/tessellator.rs
 +++ b/render/src/tessellator.rs
 @@ -1,3 +1,4 @@
@@ -43039,6 +43036,7 @@ index ce605e642fcdc47173e3e2a94e8981057d9604e8..da3c2e9830c93cb520b5a5207df30bf7
  
              let mut buffers_builder =
                  BuffersBuilder::new(&mut self.lyon_mesh, RuffleVertexCtor { color });
+-            let result = match path {
 +            // AQW build: Flash-style edges: the fill's outline moved half a pixel in (out where
 +            // it lies under another fill), plus a fade across the edge (see `edge_aa`).
 +            let centered = match &path {
@@ -43072,7 +43070,7 @@ index ce605e642fcdc47173e3e2a94e8981057d9604e8..da3c2e9830c93cb520b5a5207df30bf7
 +                original = ruffle_path_to_lyon_path(commands, closed);
 +                &original
 +            };
-             let result = match path {
++            let result = match &path {
                  DrawPath::Fill { winding_rule, .. } => {
                      // Larger scales require more precise tessellation to avoid artifacts
 -                    let tolerance = FillOptions::DEFAULT_TOLERANCE / scale;
@@ -43081,7 +43079,7 @@ index ce605e642fcdc47173e3e2a94e8981057d9604e8..da3c2e9830c93cb520b5a5207df30bf7
 +                    let fill_rule = if centered.is_some() {
 +                        lyon::path::FillRule::Positive
 +                    } else {
-+                        winding_rule.into()
++                        (*winding_rule).into()
 +                    };
                      self.fill_tess.tessellate_path(
 -                        &lyon_path,
@@ -44045,7 +44043,7 @@ index ce605e642fcdc47173e3e2a94e8981057d9604e8..da3c2e9830c93cb520b5a5207df30bf7
 +    /// Whether a fill is opaque everywhere (bitmaps may not be).
 +    fn opaque(path: &DrawPath) -> bool {
 +        match path {
-+            DrawPath::Fill { style, .. } => match style {
++            DrawPath::Fill { style, .. } => match &**style {
 +                swf::FillStyle::Color(color) => color.a == 255,
 +                swf::FillStyle::LinearGradient(gradient)
 +                | swf::FillStyle::RadialGradient(gradient)
